@@ -1,0 +1,7 @@
+# IDE-specific local files to ignore
+.idea/dataSources.local.xml
+.idea/dataSources/
+.idea.idea/workspace.xml
+
+# Composer dependencies
+/vendor/
