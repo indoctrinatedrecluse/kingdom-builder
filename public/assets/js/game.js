@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const countryInfo = document.getElementById('country-info');
     const btnLocalRecruit = document.getElementById('btn-buy-army-local');
     const btnDiplomaticRecruit = document.getElementById('btn-buy-army-diplomatic');
+    const btnMoveArmy = document.getElementById('btn-move-army');
     const btnInvade = document.getElementById('btn-invade');
     const resourceBar = document.getElementById('resources');
     const instructionText = document.getElementById('instruction-text');
@@ -11,11 +12,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Game State ---
     let selectedCountrySVG_ID = null;
-    let playerOwnedCountrySVG_ID = null;
-    let playerOwnedCountryArmies = 0;
     let hasStartedGame = false;
     let gameLoopInterval = null;
     let cooldownTimerInterval = null;
+    // Flag to prevent multiple simultaneous action requests
+    let isProcessingAction = false; 
 
     // --- UI Functions ---
     function showToast(message, type = 'info') {
@@ -37,7 +38,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Game Loop ---
     function startGameLoop() {
         if (gameLoopInterval) return;
-        gameLoopInterval = setInterval(fetchGlobalStats, 5000);
+        gameLoopInterval = setInterval(() => {
+            if (!isProcessingAction) {
+                fetchGlobalStats();
+            }
+        }, 5000);
     }
 
     function stopGameLoop() {
@@ -63,7 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Data Fetching ---
     function fetchGlobalStats() {
-        fetch('api.php?action=get_state')
+        return fetch('api.php?action=get_state')
             .then(res => res.json())
             .then(response => {
                 if (response.status === 'game_over') {
@@ -91,10 +96,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             refreshMapColors(); 
                         }
                         
-                        if (selectedCountrySVG_ID && playerOwnedCountrySVG_ID && selectedCountrySVG_ID !== playerOwnedCountrySVG_ID) {
-                           // The user can re-click to get the freshest data.
-                        }
-
                     } else {
                         hasStartedGame = false;
                         resourceBar.style.display = 'none';
@@ -108,10 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const dbId = getDbIdFromSvgId(svg_id);
         if (dbId === -1) {
             showToast("This country is not yet implemented in the database prototype.", "error");
-            return;
+            return Promise.resolve(); 
         }
 
-        fetch(`api.php?action=get_state&country_id=${dbId}`)
+        return fetch(`api.php?action=get_state&country_id=${dbId}`)
             .then(res => res.json())
             .then(response => {
                 if (response.status === 'success') {
@@ -123,18 +124,24 @@ document.addEventListener('DOMContentLoaded', () => {
                     document.getElementById('info-diplomacy').textContent = data.diplomacy;
 
                     if (!hasStartedGame) {
+                        btnLocalRecruit.style.display = 'block';
                         btnLocalRecruit.textContent = "Choose as Starting Country";
                         btnLocalRecruit.disabled = false;
                         btnDiplomaticRecruit.style.display = 'none';
+                        btnMoveArmy.style.display = 'none';
                         btnInvade.style.display = 'none';
                     } else {
-                        btnDiplomaticRecruit.style.display = 'block';
-                        btnInvade.style.display = 'block';
+                        // Reset visibility
+                        btnLocalRecruit.style.display = 'none';
+                        btnDiplomaticRecruit.style.display = 'none';
+                        btnMoveArmy.style.display = 'none';
+                        btnInvade.style.display = 'none';
 
                         if (data.is_owned_by_player) {
-                            playerOwnedCountrySVG_ID = svg_id;
-                            playerOwnedCountryArmies = data.armies;
+                            // Player Owned Country
+                            btnLocalRecruit.style.display = 'block';
                             
+                            // Local Recruit Logic
                             if (data.cooldown_remaining > 0) {
                                 startCooldownTimer(data.cooldown_remaining);
                             } else {
@@ -147,25 +154,31 @@ document.addEventListener('DOMContentLoaded', () => {
                                 }
                             }
                             
-                            btnDiplomaticRecruit.disabled = true;
-                            btnDiplomaticRecruit.textContent = "Recruit (Diplomacy)";
-                            
-                            btnInvade.disabled = true;
-                            btnInvade.textContent = "Invade";
+                            if (data.is_starting_country) {
+                                // Home Country: Only recruit allowed
+                            } else {
+                                // Conquered Territory: Recruit + Move Army allowed
+                                btnMoveArmy.style.display = 'block';
+                                const moveAmount = Math.floor(data.armies / 10);
+                                if (moveAmount >= 1) {
+                                    btnMoveArmy.disabled = false;
+                                    btnMoveArmy.innerHTML = `Move Army<br><small>Send ${moveAmount} armies to Home Country</small>`;
+                                } else {
+                                    btnMoveArmy.disabled = true;
+                                    btnMoveArmy.textContent = "Move Army (Need at least 10)";
+                                }
+                            }
                             
                         } else {
-                            btnLocalRecruit.disabled = true;
-                            btnLocalRecruit.textContent = "Recruit (Local)";
+                            // Enemy Country
+                            btnDiplomaticRecruit.style.display = 'block';
+                            btnInvade.style.display = 'block';
                             
                             btnDiplomaticRecruit.disabled = false;
                             btnDiplomaticRecruit.innerHTML = `Recruit (Diplomacy)<br><small>Bribe 20 Armies (Cost: 50 Dip.)</small>`;
                             
                             btnInvade.disabled = false;
-                            if (playerOwnedCountrySVG_ID) {
-                                btnInvade.innerHTML = `Invade<br><small>Your ${playerOwnedCountryArmies} vs Their ${data.armies}</small>`;
-                            } else {
-                                btnInvade.textContent = "Invade (Select your country first)";
-                            }
+                            btnInvade.innerHTML = `Invade<br><small>Attack their ${data.armies} armies</small>`;
                         }
                     }
                 }
@@ -226,7 +239,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Action Button Listeners ---
     btnLocalRecruit.addEventListener('click', () => {
-        if (!selectedCountrySVG_ID) return;
+        if (!selectedCountrySVG_ID || isProcessingAction) return;
+        isProcessingAction = true;
         const dbId = getDbIdFromSvgId(selectedCountrySVG_ID);
 
         if (!hasStartedGame) {
@@ -235,38 +249,54 @@ document.addEventListener('DOMContentLoaded', () => {
                 .then(response => {
                     if(response.status === 'success') {
                         showToast("Your reign has begun!", "success");
-                        fetchGlobalStats(); 
-                        fetchCountryInfo(selectedCountrySVG_ID);
+                        // Wait for global stats, then country info, then release lock
+                        return fetchGlobalStats()
+                            .then(() => fetchCountryInfo(selectedCountrySVG_ID))
+                            .then(() => { isProcessingAction = false; });
                     } else {
                         showToast(response.message, "error");
+                        isProcessingAction = false;
                     }
-                });
+                })
+                .catch(() => { isProcessingAction = false; });
         } else {
             fetch(`api.php?action=recruit_local&country_id=${dbId}`)
                 .then(res => res.json())
-                .then(handleActionResponse);
+                .then(handleActionResponse)
+                .catch(() => { isProcessingAction = false; });
         }
     });
 
     btnDiplomaticRecruit.addEventListener('click', () => {
-        if (!selectedCountrySVG_ID) return;
+        if (!selectedCountrySVG_ID || isProcessingAction) return;
+        isProcessingAction = true;
         const dbId = getDbIdFromSvgId(selectedCountrySVG_ID);
         fetch(`api.php?action=recruit_diplomatic&country_id=${dbId}`)
             .then(res => res.json())
-            .then(handleActionResponse);
+            .then(handleActionResponse)
+            .catch(() => { isProcessingAction = false; });
+    });
+    
+    btnMoveArmy.addEventListener('click', () => {
+        if (!selectedCountrySVG_ID || isProcessingAction) return;
+        isProcessingAction = true;
+        const dbId = getDbIdFromSvgId(selectedCountrySVG_ID);
+        fetch(`api.php?action=move_army&from_country_id=${dbId}`)
+            .then(res => res.json())
+            .then(handleActionResponse)
+            .catch(() => { isProcessingAction = false; });
     });
 
     btnInvade.addEventListener('click', () => {
-        if (!selectedCountrySVG_ID || !playerOwnedCountrySVG_ID) {
-            showToast("You must select a country you own to attack from, and a different country to attack.", "error");
-            return;
-        }
-        const fromId = getDbIdFromSvgId(playerOwnedCountrySVG_ID);
+        if (!selectedCountrySVG_ID || isProcessingAction) return;
+        isProcessingAction = true;
         const targetId = getDbIdFromSvgId(selectedCountrySVG_ID);
         
-        fetch(`api.php?action=invade&from_country_id=${fromId}&target_country_id=${targetId}`)
+        // Target ID is all we need now, backend figures out home country
+        fetch(`api.php?action=invade&target_country_id=${targetId}`)
             .then(res => res.json())
-            .then(handleActionResponse);
+            .then(handleActionResponse)
+            .catch(() => { isProcessingAction = false; });
     });
 
     // --- Helper Functions ---
@@ -277,11 +307,20 @@ document.addEventListener('DOMContentLoaded', () => {
             const type = response.status === 'success' ? 'success' : 'error';
             showToast(response.message, type);
             if (response.status === 'success') {
-                if (selectedCountrySVG_ID) {
-                    fetchCountryInfo(selectedCountrySVG_ID);
-                }
-                fetchGlobalStats();
-                refreshMapColors();
+                // Chain fetches and release lock when entirely done
+                fetchGlobalStats().then(() => {
+                    let promiseChain = Promise.resolve();
+                    if (selectedCountrySVG_ID) {
+                        promiseChain = promiseChain.then(() => fetchCountryInfo(selectedCountrySVG_ID));
+                    }
+                    return promiseChain.then(() => refreshMapColors());
+                }).then(() => {
+                    isProcessingAction = false;
+                }).catch(() => {
+                    isProcessingAction = false;
+                });
+            } else {
+                isProcessingAction = false;
             }
         }
     }
@@ -303,6 +342,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- Initial Game Load ---
-    fetchGlobalStats();
-    refreshMapColors();
+    fetchGlobalStats()
+        .then(() => refreshMapColors());
 });

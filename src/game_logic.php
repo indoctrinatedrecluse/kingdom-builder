@@ -92,8 +92,10 @@ function processAIAttacks($pdo, $playerId) {
     $attackChance = 0.20; // 20% chance an attack happens when checked
     $maxAttackForceRatio = 0.20; // Enemy uses at most 1/5th of their army
     
+    // Process AI Recruitment first
+    processAIRecruitment($pdo, $playerId);
+    
     // Only process AI rarely to avoid constantly hitting the DB on every single poll
-    // (This is a simple implementation. A real game might use a cron job).
     if (rand(1, 100) > ($attackChance * 100)) {
         return false; 
     }
@@ -168,6 +170,49 @@ function processAIAttacks($pdo, $playerId) {
 }
 
 /**
+ * AI Recruitment logic. Slower cooldown than player.
+ */
+function processAIRecruitment($pdo, $playerId) {
+    // Slower cooldown: 10 minutes (600 seconds) vs player's 3 minutes
+    $aiCooldown = 600;
+    
+    // Find AI countries that are ready to recruit
+    $stmt = $pdo->prepare("
+        SELECT id FROM countries 
+        WHERE (player_id IS NULL OR player_id != ?)
+        AND (last_ai_recruit IS NULL OR UNIX_TIMESTAMP() - UNIX_TIMESTAMP(last_ai_recruit) > ?)
+    ");
+    $stmt->execute([$playerId, $aiCooldown]);
+    $readyCountries = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    
+    foreach ($readyCountries as $countryId) {
+        // We give them a small random chance to actually recruit when ready so they don't all pop at once
+        if (rand(1, 100) <= 30) {
+            $country = updateCountryResources($pdo, $countryId);
+            if ($country) {
+                $info = getRecruitInfo($country);
+                $armiesGained = $info['armies_gained'];
+                $fundsCost = $info['funds_cost'];
+                $goldCost = $info['gold_cost'];
+
+                if ($country['funds'] >= $fundsCost && $country['gold'] >= $goldCost) {
+                    $updateStmt = $pdo->prepare("
+                        UPDATE countries 
+                        SET 
+                            funds = funds - ?, 
+                            gold = gold - ?, 
+                            armies = armies + ?,
+                            last_ai_recruit = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ");
+                    $updateStmt->execute([$fundsCost, $goldCost, $armiesGained, $countryId]);
+                }
+            }
+        }
+    }
+}
+
+/**
  * Handles local recruitment (Funds + Gold)
  */
 function recruitLocal($pdo, $countryId) {
@@ -217,12 +262,17 @@ function recruitDiplomatic($pdo, $playerId, $targetCountryId) {
     // 1. Ensure resources are up to date
     $targetCountry = updateCountryResources($pdo, $targetCountryId);
 
-    // Get the player's main country (assuming they only have one for now to draw diplomacy from)
-    // In a more complex game, diplomacy might be a player-level resource, not country-level.
-    // For this prototype, we'll draw it from their first owned country.
-    $stmt = $pdo->prepare("SELECT * FROM countries WHERE player_id = ? LIMIT 1");
+    // Get the player's main country to draw diplomacy from
+    $stmt = $pdo->prepare("SELECT * FROM countries WHERE player_id = ? AND is_starting_country = 1 LIMIT 1");
     $stmt->execute([$playerId]);
     $playerCountry = $stmt->fetch();
+    
+    // Fallback if somehow starting country is lost but they still have others
+    if (!$playerCountry) {
+        $stmt = $pdo->prepare("SELECT * FROM countries WHERE player_id = ? LIMIT 1");
+        $stmt->execute([$playerId]);
+        $playerCountry = $stmt->fetch();
+    }
     
     if (!$playerCountry || !$targetCountry) return ['status' => 'error', 'message' => 'Invalid countries'];
     if ($targetCountry['player_id'] == $playerId) return ['status' => 'error', 'message' => 'Cannot use diplomacy on your own country. Use local recruit.'];
@@ -235,20 +285,24 @@ function recruitDiplomatic($pdo, $playerId, $targetCountryId) {
          return ['status' => 'error', 'message' => 'Not enough diplomacy points.'];
     }
     
-    // Optionally: check if target country even has enough armies to be bribed away
     if ($targetCountry['armies'] < $armiesGained) {
          return ['status' => 'error', 'message' => "{$targetCountry['name']} does not have enough armies to recruit."];
     }
 
     // 3. Execute transaction
-    // Deduct diplomacy from player, deduct armies from target, add armies to player
+    // Deduct diplomacy from player's home country, deduct armies from target, add armies to target (local pool)
+    // Wait, the prompt says "When I recruit in other countries, it is fine to add them to the local country pool"
+    // Diplomatic recruit is ON an enemy country. It doesn't make sense to add them to the enemy pool.
+    // It should add them to the player's home country, OR convert that specific enemy country into player owned?
+    // "player's country can recruit more troops by spending gold from other countries using diplomacy points"
+    // Let's stick to taking troops from enemy and adding to home country pool for now.
     $pdo->beginTransaction();
     try {
         $pdo->prepare("UPDATE countries SET diplomacy_points = diplomacy_points - ? WHERE id = ?")->execute([$diplomacyCost, $playerCountry['id']]);
         $pdo->prepare("UPDATE countries SET armies = armies - ? WHERE id = ?")->execute([$armiesGained, $targetCountry['id']]);
         $pdo->prepare("UPDATE countries SET armies = armies + ? WHERE id = ?")->execute([$armiesGained, $playerCountry['id']]);
         $pdo->commit();
-        return ['status' => 'success', 'message' => "Successfully bribed $armiesGained armies away from {$targetCountry['name']}."];
+        return ['status' => 'success', 'message' => "Successfully bribed $armiesGained armies away from {$targetCountry['name']} to your home country."];
     } catch (Exception $e) {
         $pdo->rollBack();
         return ['status' => 'error', 'message' => 'Failed to process recruitment.'];

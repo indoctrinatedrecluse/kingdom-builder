@@ -28,7 +28,8 @@ CREATE TABLE `countries` (
 
   -- Timestamps for calculating generation and cooldowns
   `last_updated` timestamp NOT NULL DEFAULT current_timestamp() COMMENT 'Used to calculate offline resource generation',
-  `last_local_recruit` timestamp NULL DEFAULT NULL COMMENT 'Used to enforce the 3-minute recruitment cooldown',
+  `last_local_recruit` timestamp NULL DEFAULT NULL COMMENT 'Player''s recruitment cooldown',
+  `last_ai_recruit` timestamp NULL DEFAULT NULL COMMENT 'AI''s separate recruitment cooldown',
 
   PRIMARY KEY (`id`),
   UNIQUE KEY `svg_id` (`svg_id`)

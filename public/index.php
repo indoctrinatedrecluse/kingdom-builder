@@ -48,6 +48,7 @@
                     <div class="actions">
                         <button id="btn-buy-army-local" title="Spend Funds and Gold. Cooldown: 3m">Recruit (Local)</button>
                         <button id="btn-buy-army-diplomatic" title="Spend Diplomacy. Recruit from foreign lands.">Recruit (Diplomacy)</button>
+                        <button id="btn-move-army" title="Move 10% of armies to your home country.">Move Army</button>
                         <button id="btn-invade">Invade</button>
                     </div>
                 </div>
