@@ -47,13 +47,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Map Coloring ---
     function refreshMapColors() {
-        return fetch('../src/actions.php?action=get_map_colors')
+        return fetch('api.php?action=get_map_colors')
             .then(res => res.json())
             .then(response => {
                 if (response.status === 'success') {
                     for (const svg_id in response.colors) {
-                        if (simplemaps_worldmap.map_data.state_specific[svg_id]) {
-                            simplemaps_worldmap.map_data.state_specific[svg_id].color = response.colors[svg_id];
+                        if (simplemaps_worldmap_mapdata.state_specific[svg_id]) {
+                            simplemaps_worldmap_mapdata.state_specific[svg_id].color = response.colors[svg_id];
                         }
                     }
                     simplemaps_worldmap.refresh();
@@ -63,7 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Data Fetching ---
     function fetchGlobalStats() {
-        fetch('../src/actions.php?action=get_state')
+        fetch('api.php?action=get_state')
             .then(res => res.json())
             .then(response => {
                 if (response.status === 'game_over') {
@@ -91,9 +91,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             refreshMapColors(); 
                         }
                         
-                        // If we are looking at our own country, we might need to refresh it to keep the "Invade" preview accurate
                         if (selectedCountrySVG_ID && playerOwnedCountrySVG_ID && selectedCountrySVG_ID !== playerOwnedCountrySVG_ID) {
-                           // This is a bit complex, skip for now to avoid too many requests. 
                            // The user can re-click to get the freshest data.
                         }
 
@@ -113,7 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        fetch(`../src/actions.php?action=get_state&country_id=${dbId}`)
+        fetch(`api.php?action=get_state&country_id=${dbId}`)
             .then(res => res.json())
             .then(response => {
                 if (response.status === 'success') {
@@ -130,7 +128,6 @@ document.addEventListener('DOMContentLoaded', () => {
                         btnDiplomaticRecruit.style.display = 'none';
                         btnInvade.style.display = 'none';
                     } else {
-                        // --- UI Logic based on Data ---
                         btnDiplomaticRecruit.style.display = 'block';
                         btnInvade.style.display = 'block';
 
@@ -138,7 +135,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             playerOwnedCountrySVG_ID = svg_id;
                             playerOwnedCountryArmies = data.armies;
                             
-                            // Local Recruit Logic
                             if (data.cooldown_remaining > 0) {
                                 startCooldownTimer(data.cooldown_remaining);
                             } else {
@@ -158,7 +154,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             btnInvade.textContent = "Invade";
                             
                         } else {
-                            // Enemy Country
                             btnLocalRecruit.disabled = true;
                             btnLocalRecruit.textContent = "Recruit (Local)";
                             
@@ -178,7 +173,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function startCooldownTimer(secondsLeft) {
-        stopCooldownTimer(); // Clear any existing
+        stopCooldownTimer();
         btnLocalRecruit.disabled = true;
         
         let timeLeft = secondsLeft;
@@ -186,10 +181,9 @@ document.addEventListener('DOMContentLoaded', () => {
         function updateBtnText() {
             if (timeLeft <= 0) {
                 stopCooldownTimer();
-                // We need to re-fetch to get the new preview, but for now just enable it
                 btnLocalRecruit.disabled = false;
                 btnLocalRecruit.textContent = "Recruit (Local) - Ready!";
-                if (selectedCountrySVG_ID) fetchCountryInfo(selectedCountrySVG_ID); // Trigger refresh
+                if (selectedCountrySVG_ID) fetchCountryInfo(selectedCountrySVG_ID);
                 return;
             }
             btnLocalRecruit.textContent = `On Cooldown (${timeLeft}s)`;
@@ -213,13 +207,13 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedCountrySVG_ID = id;
         
         refreshMapColors().then(() => {
-            if (simplemaps_worldmap.map_data.state_specific[id]) {
-                simplemaps_worldmap.map_data.state_specific[id].color = 'green';
+            if (simplemaps_worldmap_mapdata.state_specific[id]) {
+                simplemaps_worldmap_mapdata.state_specific[id].color = 'green';
                 simplemaps_worldmap.refresh();
             }
         });
 
-        const countryName = simplemaps_worldmap.map_data.state_specific[id] ? simplemaps_worldmap.map_data.state_specific[id].name : id;
+        const countryName = simplemaps_worldmap_mapdata.state_specific[id] ? simplemaps_worldmap_mapdata.state_specific[id].name : id;
         selectedCountryName.textContent = `Country: ${countryName} (${id})`;
         countryInfo.style.display = 'block';
         
@@ -236,7 +230,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const dbId = getDbIdFromSvgId(selectedCountrySVG_ID);
 
         if (!hasStartedGame) {
-            fetch(`../src/actions.php?action=start_game&country_id=${dbId}`)
+            fetch(`api.php?action=start_game&country_id=${dbId}`)
                 .then(res => res.json())
                 .then(response => {
                     if(response.status === 'success') {
@@ -248,7 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 });
         } else {
-            fetch(`../src/actions.php?action=recruit_local&country_id=${dbId}`)
+            fetch(`api.php?action=recruit_local&country_id=${dbId}`)
                 .then(res => res.json())
                 .then(handleActionResponse);
         }
@@ -257,7 +251,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnDiplomaticRecruit.addEventListener('click', () => {
         if (!selectedCountrySVG_ID) return;
         const dbId = getDbIdFromSvgId(selectedCountrySVG_ID);
-        fetch(`../src/actions.php?action=recruit_diplomatic&country_id=${dbId}`)
+        fetch(`api.php?action=recruit_diplomatic&country_id=${dbId}`)
             .then(res => res.json())
             .then(handleActionResponse);
     });
@@ -270,7 +264,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const fromId = getDbIdFromSvgId(playerOwnedCountrySVG_ID);
         const targetId = getDbIdFromSvgId(selectedCountrySVG_ID);
         
-        fetch(`../src/actions.php?action=invade&from_country_id=${fromId}&target_country_id=${targetId}`)
+        fetch(`api.php?action=invade&from_country_id=${fromId}&target_country_id=${targetId}`)
             .then(res => res.json())
             .then(handleActionResponse);
     });
@@ -295,7 +289,6 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleGameOver(message) {
         showToast(message, "error");
         stopGameLoop();
-        // Add a delay before reloading to allow the player to read the final message
         setTimeout(() => {
             location.reload();
         }, 5000);
